@@ -24,9 +24,9 @@ ls .claude/worktrees/ 2>/dev/null  # 登録外の孤立ディレクトリを確�
 
 異常時の復旧:
 1. `git worktree prune` で孤立参照削除
-2. `.claude/worktrees/` 内の孤立ディレクトリを削除（登録済みなら `git worktree remove --force <パス>`、登録外の残存ディレクトリは `rm -r <パス>`）。**`rm -rf` は安全 hook (validate-bash.sh) と deny 設定がブロックするため使わない**
-3. 対応 worktree の無い `worktree-*` ブランチを `git branch -D`
-4. `git worktree list` が main のみになることを確認
+2. `.claude/worktrees/` に残ったもののうち、自分の作業で作ったものだけを消す。登録済みは `git worktree remove <パス>`（`--force` は付けない。未コミットの変更で止まったらユーザーに確かめる）、登録外のディレクトリは中身を確かめてから `rm -r <パス>`（`rm -rf` は使わない）
+3. 自分が作った、対応する worktree の無い `worktree-*` ブランチを `git branch -d` で削除（拒否されたら、未マージのコミットをどうするかユーザーに確かめる）
+4. 自分が作った worktree とブランチが残っていないことを確認（他の作業の worktree とブランチには触らない）
 
 ## worktree マージ・クリーンアップ手順（必須順序）
 
@@ -50,9 +50,9 @@ git branch -d <ブランチ名>                       # 未 push は -D
 ### クリーンアップ完了の検証（1つでも残れば未完了）
 
 ```bash
-git worktree list            # → main のみ
-git branch --list 'worktree-*'   # → 空
-ls .claude/worktrees/ 2>/dev/null  # → 空またはディレクトリ不在
+git worktree list            # → 自分が片付けた worktree が無い（他の作業の分は残っていてよい）
+git branch --list 'worktree-*'   # → 自分が片付けたブランチが無い
+ls .claude/worktrees/ 2>/dev/null  # → 自分が片付けたディレクトリが無い
 ```
 
 ## セッション終了前チェック
@@ -61,8 +61,8 @@ ls .claude/worktrees/ 2>/dev/null  # → 空またはディレクトリ不在
 
 ```bash
 pwd                          # → プロジェクトルート（worktree パスなら即 cd で移動）
-git worktree list            # → main のみ
-git branch --list 'worktree-*'   # → 空
+git worktree list            # → 自分が片付けた worktree が無い（他の作業の分は残っていてよい）
+git branch --list 'worktree-*'   # → 自分が片付けたブランチが無い
 ```
 
 - **CWD が worktree 内**: まず `cd /path/to/main-repo`（最優先）→ 未マージならマージ手順 → 削除 → 全クリーンアップ完了後に終了。
