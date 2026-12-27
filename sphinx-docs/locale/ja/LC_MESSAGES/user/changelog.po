@@ -50,6 +50,10 @@ msgstr ""
 msgid "Fixed"
 msgstr "修正"
 
+#: ../../user/changelog.md:17
+msgid "Keep the transaction hash visible when the receipt lookup fails. Users can check the same transaction again without sending another tip. Only a reverted receipt indicates an on-chain failure."
+msgstr "レシートの照会に失敗しても取引ハッシュを表示し、再送金せずに同じ取引を再確認できるようにした。オンチェーンの失敗を表示するのはレシートが reverted の場合に限る。"
+
 #: ../../user/changelog.md:19 ../../user/changelog.md:40
 msgid "Internal"
 msgstr "内部"

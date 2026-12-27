@@ -1,7 +1,7 @@
 /**
  * トランザクションステータス表示コンポーネント
  *
- * 状態遷移のうち UI 表示が必要な後半（Pending / Confirmed / Failed）を
+ * 状態遷移のうち UI 表示が必要な後半を
  * 受け取り、PolygonScan へのリンクや成功・失敗メッセージを描画する。
  *
  * リデザイン後はアイコン + 短縮 hash + 「PolygonScan で見る ↗」リンクで
@@ -12,11 +12,15 @@
  * 表示する状態
  *
  * - Pending: tx をブロードキャストしてマインを待っている状態
+ * - Unconfirmed: receipt の照会ができず、結果は未確定
+ * - Reverted: マイン完了 + status=reverted
  * - Confirmed: マイン完了 + status=success
  * - Failed: 何らかのエラー（ユーザーキャンセル含む）
  */
 type status =
   | Pending({hash: string})
+  | Unconfirmed({hash: string})
+  | Reverted({hash: string})
   | Confirmed({hash: string})
   | Failed({reason: string})
 
@@ -95,6 +99,23 @@ let make = (~status: status) => {
         </p>
         <HashLink hash colorClass="text-amber-800" />
       </div>
+    </div>
+  | Unconfirmed({hash}) =>
+    <div role="status" className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm">
+      <p className="font-medium text-amber-900">
+        {React.string("送金結果を確認できませんでした")}
+      </p>
+      <p className="text-amber-800">
+        {React.string("送金が完了している可能性があります。再送せずに、送金状況を再確認するか PolygonScan でご確認ください。")}
+      </p>
+      <HashLink hash colorClass="text-amber-800" />
+    </div>
+  | Reverted({hash}) =>
+    <div role="status" className="mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-sm">
+      <p className="font-medium text-red-900">
+        {React.string("送金に失敗しました（reverted）")}
+      </p>
+      <HashLink hash colorClass="text-red-700" />
     </div>
   | Confirmed({hash}) =>
     <div

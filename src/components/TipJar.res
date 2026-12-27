@@ -10,7 +10,9 @@
  * - Submitting: walletClient.writeContract 進行中（ユーザーが MetaMask で承認待ち）。
  * - Pending: tx ハッシュは取得済み、receipt 待ち。
  * - Confirmed: receipt 成功。
- * - Failed: 任意のステップで失敗。
+ * - Unconfirmed: receipt を取得できず、同じ hash の再照会を待つ。
+ * - Reverted: receipt で失敗が確定。
+ * - Failed: 接続・送信に失敗。
  *
  * `recipientAddress` を省略した場合は環境変数から取得する。
  * 環境変数も空のときは UI 上で警告を表示し、送信ボタンを無効化する。
@@ -20,14 +22,14 @@
  * - NoWallet 時に QrFallback (Primary) を主導線として描画
  *
  * QR 常時表示化 (20260513-005):
- * - Idle / Connecting / Connected / Submitting / Pending では QrFallback (Secondary) を
+ * - Idle / Connecting / Connected / Submitting では QrFallback (Secondary) を
  *   表示する。
  * - AmountSelector も Idle から有効化し、MetaMask 接続前から金額を選択できる。
  *
  * 初期折りたたみ (20260513-006):
  * - Idle / Connecting では AmountSelector + QrFallback を `<details>` 折りたたみに収納し、
  *   初期は閉じた状態にする。ConnectButton を主導線として目立たせる。
- * - Connected / Submitting / Pending では AmountSelector は送金フローの中心として展開表示し、
+ * - Connected / Submitting では AmountSelector は送金フローの中心として展開表示し、
  *   QR は別の `<details>` に格納する（20260513-005 以前の挙動を復元）。
  */
 
@@ -40,7 +42,9 @@ type state =
   | Connecting
   | Connected({address: string})
   | Submitting({address: string, amount: TipAmount.t})
-  | Pending({address: string, hash: string})
+  | Pending({hash: string})
+  | Unconfirmed({hash: string})
+  | Reverted({hash: string})
   | Confirmed({hash: string})
   | Failed({reason: string})
 
@@ -52,8 +56,8 @@ type action =
   | StartSubmit({amount: TipAmount.t})
   | SubmitSucceeded({hash: string})
   | SubmitFailed({reason: string})
-  | ConfirmSucceeded
-  | ConfirmFailed({reason: string})
+  | RetryReceipt
+  | ReceiptChecked({hash: string, status: WalletProvider.receiptStatus})
   | Reset
 
 /**
@@ -70,13 +74,41 @@ let reducer = (state: state, action: action): state => {
   | (Connecting, ConnectFailed({reason})) => Failed({reason: reason})
   | (Connected({address}), StartSubmit({amount})) =>
     Submitting({address: address, amount: amount})
-  | (Submitting({address}), SubmitSucceeded({hash})) =>
-    Pending({address: address, hash: hash})
+  | (Submitting(_), SubmitSucceeded({hash})) => Pending({hash: hash})
   | (Submitting(_), SubmitFailed({reason})) => Failed({reason: reason})
-  | (Pending({hash}), ConfirmSucceeded) => Confirmed({hash: hash})
-  | (Pending(_), ConfirmFailed({reason})) => Failed({reason: reason})
-  | (_, Reset) => Idle
+  | (Unconfirmed({hash}), RetryReceipt) => Pending({hash: hash})
+  | (Pending({hash}), ReceiptChecked({hash: checked, status})) if checked == hash =>
+    switch status {
+    | Success => Confirmed({hash: hash})
+    | Reverted => Reverted({hash: hash})
+    | Unavailable => Unconfirmed({hash: hash})
+    }
+  | (Confirmed(_) | Reverted(_) | Failed(_), Reset) => Idle
   | (_, _) => state
+  }
+}
+
+let checkReceipt = async (provider: WalletProvider.t, ~hash, dispatch) => {
+  let status = await provider.waitForReceipt(~hash)
+  dispatch(ReceiptChecked({hash, status}))
+}
+
+let submit = async (provider: WalletProvider.t, ~to_, ~amount, dispatch) => {
+  dispatch(StartSubmit({amount: amount}))
+  switch await provider.sendJpyc(~to_, ~amount) {
+  | Error(reason) => dispatch(SubmitFailed({reason: reason}))
+  | Ok(hash) =>
+    dispatch(SubmitSucceeded({hash: hash}))
+    await checkReceipt(provider, ~hash, dispatch)
+  }
+}
+
+let retryReceipt = async (provider, state, dispatch) => {
+  switch state {
+  | Unconfirmed({hash}) =>
+    dispatch(RetryReceipt)
+    await checkReceipt(provider, ~hash, dispatch)
+  | _ => ()
   }
 }
 
@@ -160,33 +192,18 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
   }
 
   let handleSubmit = () => {
-    switch (providerRef.current, pendingAmount, recipient) {
-    | (Some(provider), Some(amount), r) if r != "" => {
-        dispatch(StartSubmit({amount: amount}))
-        let _ = {
-          provider.sendJpyc(~to_=r, ~amount)
-          ->Promise.then(result => {
-            switch result {
-            | Error(e) => {
-                dispatch(SubmitFailed({reason: e}))
-                Promise.resolve()
-              }
-            | Ok(hash) => {
-                dispatch(SubmitSucceeded({hash: hash}))
-                provider.waitForReceipt(~hash)
-                ->Promise.then(receipt => {
-                  switch receipt {
-                  | Ok() => dispatch(ConfirmSucceeded)
-                  | Error(e) => dispatch(ConfirmFailed({reason: e}))
-                  }
-                  Promise.resolve()
-                })
-              }
-            }
-          })
-        }
-      }
+    switch (providerRef.current, pendingAmount) {
+    | (Some(provider), Some(amount)) if canSubmit =>
+      let _ = submit(provider, ~to_=recipient, ~amount, dispatch)
     | _ => ()
+    }
+  }
+
+  let handleRetryReceipt = () => {
+    switch providerRef.current {
+    | Some(provider) =>
+      let _ = retryReceipt(provider, state, dispatch)
+    | None => ()
     }
   }
 
@@ -200,15 +217,15 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
     setSelectedYen(_ => None)
   }
 
-  // 接続中（Connecting）と送金中（Submitting/Pending）は入力を無効化
+  // 接続中（Connecting）と送金中（Submitting）は入力を無効化
   // - Connecting 中: MetaMask の承認ダイアログ表示中の誤操作を防ぐ
-  // - Submitting/Pending 中: tx 送信中の金額変更を防ぐ
+  // - Submitting 中: tx 送信中の金額変更を防ぐ
   let inputsDisabled = switch state {
-  | Connecting | Submitting(_) | Pending(_) => true
+  | Connecting | Submitting(_) => true
   | _ => false
   }
 
-  // Connected/Submitting/Pending 用: 「別のウォレットで送る（QR コード）」折りたたみ
+  // Connected/Submitting 用: 「別のウォレットで送る（QR コード）」折りたたみ
   // - 接続済みユーザーは MetaMask 経由の送金が主導線なので、QR は控えめに `<details>` に格納する
   // - `group` + `group-open:rotate-90` で ▶ の回転アニメーションを付与（list-none で marker 抑制）
   let connectedQrFold =
@@ -322,8 +339,7 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
         {idleAmountAndQrFold}
       </div>
     | Connected({address})
-    | Submitting({address, _})
-    | Pending({address, _}) => {
+    | Submitting({address, _}) => {
         <div>
           <ConnectButton onClick={() => ()} address theme />
           <div className="mt-4">
@@ -373,13 +389,24 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
             <p className="mt-3 text-sm text-gray-700">
               {React.string("ウォレットで承認してください...")}
             </p>
-          | Pending({hash}) => <TxStatus status={Pending({hash: hash})} />
           | _ => React.null
           }}
           // 接続済みユーザー向け: 別ウォレット QR は `<details>` 折りたたみで提供する
           {connectedQrFold}
         </div>
       }
+    // 結果が判明するまで QR を含めて再送金の導線を出さない。
+    | Pending({hash}) => <TxStatus status={Pending({hash: hash})} />
+    | Unconfirmed({hash}) =>
+      <div>
+        <TxStatus status={Unconfirmed({hash: hash})} />
+        <button
+          type_="button"
+          className={"mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg " ++ Theme.primaryButton(theme)}
+          onClick={_ => handleRetryReceipt()}>
+          {React.string("送金状況を再確認")}
+        </button>
+      </div>
     | Confirmed({hash}) =>
       <div>
         <TxStatus status={Confirmed({hash: hash})} />
@@ -393,9 +420,13 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
           {React.string("もう一度投げ銭する")}
         </button>
       </div>
-    | Failed({reason}) =>
+    | Failed(_) | Reverted(_) =>
       <div>
-        <TxStatus status={Failed({reason: reason})} />
+        {switch state {
+        | Failed({reason}) => <TxStatus status={Failed({reason: reason})} />
+        | Reverted({hash}) => <TxStatus status={Reverted({hash: hash})} />
+        | _ => React.null
+        }}
         <button
           type_="button"
           className={"mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg " ++ Theme.primaryButton(theme)}

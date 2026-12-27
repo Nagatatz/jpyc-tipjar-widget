@@ -25,6 +25,10 @@ complete the transfer.
 - **Serverless transfers**: settled fully on-chain; the recipient is any wallet address.
 - **QR fallback**: transfers work from a mobile wallet even without the MetaMask extension.
 
+If a receipt check fails after MetaMask returns a transaction hash, the transfer
+may already have completed. Select **送金状況を再確認** to check the same hash again
+or open the PolygonScan link. Neither action sends another tip.
+
 ## Supported wallets / chains
 
 - Wallets: MetaMask extension (primary) / EIP-681-capable mobile wallets (QR fallback)

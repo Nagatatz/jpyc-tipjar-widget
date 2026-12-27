@@ -14,7 +14,7 @@
 
 ### Fixed
 
--
+- Keep the transaction hash visible when the receipt lookup fails. Users can check the same transaction again without sending another tip. Only a reverted receipt indicates an on-chain failure.
 
 ### Internal
 

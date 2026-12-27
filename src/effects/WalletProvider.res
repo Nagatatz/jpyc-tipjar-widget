@@ -1,3 +1,6 @@
+// 照会できない場合は送金済みの可能性があるため、確定した revert と区別する。
+type receiptStatus = Success | Reverted | Unavailable
+
 /**
  * ウォレットプロバイダの抽象インターフェース
  *
@@ -5,7 +8,7 @@
  * 依存しない。L3 で WalletConnect を追加する際も、この型を実装する形で
  * 提供する。
  *
- * 各メソッドが `promise<result<_, string>>` を返すのは、
+ * 接続・チェーン切替・送金が `promise<result<_, string>>` を返すのは、
  * - JS の reject ではなく Result で正常系/異常系を分けて扱いたい
  * - 失敗理由はとりあえず文字列で受け、UI 側で人間可読に表示する
  *   （構造化エラーは L3 で必要になったときに追加）
@@ -33,9 +36,5 @@ type t = {
    * 戻り値: Ok(txHash) | Error(理由)
    */
   sendJpyc: (~to_: string, ~amount: TipAmount.t) => promise<result<string, string>>,
-  /**
-   * 指定の tx ハッシュが Polygon にマインされるまで待ち、
-   * 成功 (status="success") かを判定する。
-   */
-  waitForReceipt: (~hash: string) => promise<result<unit, string>>,
+  waitForReceipt: (~hash: string) => promise<receiptStatus>,
 }

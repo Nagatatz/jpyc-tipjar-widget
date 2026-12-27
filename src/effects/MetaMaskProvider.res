@@ -59,6 +59,19 @@ let getConnectedAccount = async (eth: BrowserEthereum.ethereum): result<string, 
   }
 }
 
+let waitForReceipt = async (createClient: unit => Viem.publicClient, ~hash: string): WalletProvider.receiptStatus => {
+  try {
+    let receipt = await createClient()->Viem.waitForTransactionReceipt({hash: hash})
+    switch receipt.status {
+    | "success" => Success
+    | "reverted" => Reverted
+    | _ => Unavailable
+    }
+  } catch {
+  | _ => Unavailable
+  }
+}
+
 /**
  * MetaMask 実装を生成する。
  *
@@ -150,25 +163,17 @@ let make = (): result<WalletProvider.t, string> => {
         }
       }
 
-      // レシート待ち: 成功時のみ Ok、reverted は Error
-      let waitForReceipt = async (~hash: string): result<unit, string> => {
-        let publicClient = Viem.createPublicClient({
-          chain: Viem.polygon,
-          transport: Viem.http(Chain.rpcUrl()),
-        })
-        try {
-          let receipt = await publicClient->Viem.waitForTransactionReceipt({hash: hash})
-          if receipt.status == "success" {
-            Ok()
-          } else {
-            Error("トランザクションが失敗しました（status: " ++ receipt.status ++ "）")
-          }
-        } catch {
-        | err => Error(formatError(err))
-        }
-      }
+      let createClient = () => Viem.createPublicClient({
+        chain: Viem.polygon,
+        transport: Viem.http(Chain.rpcUrl()),
+      })
 
-      Ok({connect, switchToPolygon, sendJpyc, waitForReceipt})
+      Ok({
+        connect,
+        switchToPolygon,
+        sendJpyc,
+        waitForReceipt: (~hash) => waitForReceipt(createClient, ~hash),
+      })
     }
   }
 }
