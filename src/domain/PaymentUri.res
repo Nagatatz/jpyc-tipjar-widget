@@ -41,7 +41,7 @@ let buildJpycTransferUri = (~recipient: string, ~amount: option<TipAmount.t>): s
       "ethereum:" ++
       Jpyc.contractAddress ++
       "@" ++
-      Belt.Int.toString(Chain.polygonChainId) ++
+      Int.toString(Chain.polygonChainId) ++
       "/transfer?address=" ++
       recipient
 

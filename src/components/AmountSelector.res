@@ -56,17 +56,17 @@ let make = (
     // プリセットカード: モバイルでも 3 列で並ぶように grid を使う
     <div className="grid grid-cols-3 gap-2">
       {TipAmount.presets
-      ->Belt.Array.map(yen => {
+      ->Array.map(yen => {
         let selected = isPresetSelected(yen)
         <button
-          key={Belt.Int.toString(yen)}
+          key={Int.toString(yen)}
           type_="button"
           disabled
           className={presetClass(~selected, ~disabled)}
           onClick={_ => onSelectPreset(yen)}>
           // 金額（大きめ）+ 単位（小さく）を 2 行で表示
           <span className="text-lg leading-none">
-            {React.string(`¥${Belt.Int.toString(yen)}`)}
+            {React.string(`¥${Int.toString(yen)}`)}
           </span>
           <span className="text-[10px] uppercase tracking-wider text-gray-500 mt-1">
             {React.string(Jpyc.symbol)}
