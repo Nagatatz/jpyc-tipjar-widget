@@ -75,9 +75,9 @@ let make = (
   let containerClass = Theme.qrContainer(theme, ~primary)
   let headingClass = Theme.qrHeading(theme, ~primary)
 
-  if recipient == "" {
+  if uri == "" {
     <p className="p-3 rounded bg-red-50 border border-red-200 text-sm text-red-700">
-      {React.string("受取アドレスが設定されていないため QR を表示できません。")}
+      {React.string("有効な受取アドレスが設定されていないため QR を表示できません。")}
     </p>
   } else {
     <div className={containerClass}>

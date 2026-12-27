@@ -94,3 +94,25 @@ test("wallet rejection before a hash is returned skips the receipt check", async
   })
   assert.deepEqual(state, { TAG: "Failed", reason: "rejected" })
 })
+
+test("invalid recipients never reach a wallet or a payment QR", async () => {
+  const { buildJpycTransferUri } = await import("../src/domain/PaymentUri.res.js")
+  const amount = fromYen(100)
+  let sends = 0
+  const provider = { async sendJpyc() { sends++; throw new Error("unexpected send") } }
+  for (const address of ["", "0x1234", "0x" + "00".repeat(20), recipient + "&uint256=1", recipient + "\n"]) {
+    assert.equal(buildJpycTransferUri(address, amount), "")
+    const actions = []
+    await TipJar.submit(provider, address, amount, action => actions.push(action))
+    assert.equal(actions.at(-1).TAG, "SubmitFailed")
+  }
+  assert.equal(sends, 0)
+  assert.ok(buildJpycTransferUri(recipient, amount).endsWith("address=" + recipient + "&uint256=100000000000000000000"))
+})
+
+test("custom amounts must be complete, positive decimal yen values", () => {
+  for (const value of ["", "0", "-1", "1.2", "1e3", "10yen", "0x10", "4294967297", "2147483648"]) {
+    assert.equal(TipJar.parseYen(value), undefined, value)
+  }
+  assert.equal(TipJar.parseYen(" 00100 "), fromYen(100))
+})

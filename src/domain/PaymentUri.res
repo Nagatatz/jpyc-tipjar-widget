@@ -16,6 +16,11 @@
  * `TipAmount.t` (bigint, decimals=18 を反映済み) をそのまま bigint→string に変換する。
  */
 
+@module("viem") external isAddress: string => bool = "isAddress"
+
+let validRecipient = address =>
+  address != "0x0000000000000000000000000000000000000000" && isAddress(address)
+
 /**
  * JPYC transfer を表現する EIP-681 URI を生成する
  *
@@ -25,11 +30,11 @@
  *   - Some(_): `uint256` クエリパラメータを付与する（受取ウォレットで初期値として表示される）
  *   - None: クエリパラメータなし。受取側ウォレットでユーザーが手動入力する
  *
- * 戻り値: EIP-681 URI 文字列。recipient が空文字なら空文字を返す
+ * 戻り値: EIP-681 URI 文字列。recipient が無効なら空文字を返す
  * （呼び出し側で QR 描画を抑止する用途）。
  */
 let buildJpycTransferUri = (~recipient: string, ~amount: option<TipAmount.t>): string => {
-  if recipient == "" {
+  if !validRecipient(recipient) {
     ""
   } else {
     let base =

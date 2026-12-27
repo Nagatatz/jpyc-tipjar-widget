@@ -32,7 +32,6 @@
  * - Connected / Submitting では AmountSelector は送金フローの中心として展開表示し、
  *   QR は別の `<details>` に格納する（20260513-005 以前の挙動を復元）。
  */
-
 @val
 external recipientFromEnv: string = "process.env.NEXT_PUBLIC_TIPJAR_RECIPIENT_ADDRESS"
 
@@ -72,8 +71,7 @@ let reducer = (state: state, action: action): state => {
   | (Idle, StartConnect) | (Failed(_), StartConnect) | (Connected(_), StartConnect) => Connecting
   | (Connecting, ConnectSucceeded({address})) => Connected({address: address})
   | (Connecting, ConnectFailed({reason})) => Failed({reason: reason})
-  | (Connected({address}), StartSubmit({amount})) =>
-    Submitting({address: address, amount: amount})
+  | (Connected({address}), StartSubmit({amount})) => Submitting({address, amount})
   | (Submitting(_), SubmitSucceeded({hash})) => Pending({hash: hash})
   | (Submitting(_), SubmitFailed({reason})) => Failed({reason: reason})
   | (Unconfirmed({hash}), RetryReceipt) => Pending({hash: hash})
@@ -95,11 +93,15 @@ let checkReceipt = async (provider: WalletProvider.t, ~hash, dispatch) => {
 
 let submit = async (provider: WalletProvider.t, ~to_, ~amount, dispatch) => {
   dispatch(StartSubmit({amount: amount}))
-  switch await provider.sendJpyc(~to_, ~amount) {
-  | Error(reason) => dispatch(SubmitFailed({reason: reason}))
-  | Ok(hash) =>
-    dispatch(SubmitSucceeded({hash: hash}))
-    await checkReceipt(provider, ~hash, dispatch)
+  if !PaymentUri.validRecipient(to_) {
+    dispatch(SubmitFailed({reason: "受取アドレスが無効です"}))
+  } else {
+    switch await provider.sendJpyc(~to_, ~amount) {
+    | Error(reason) => dispatch(SubmitFailed({reason: reason}))
+    | Ok(hash) =>
+      dispatch(SubmitSucceeded({hash: hash}))
+      await checkReceipt(provider, ~hash, dispatch)
+    }
   }
 }
 
@@ -119,7 +121,7 @@ let retryReceipt = async (provider, state, dispatch) => {
  */
 let parseYen = (input: string): option<TipAmount.t> => {
   let trimmed = String.trim(input)
-  if trimmed == "" {
+  if !(RegExp.fromString("^0*[1-9][0-9]{0,9}$")->RegExp.test(trimmed)) {
     None
   } else {
     switch Int.fromString(trimmed) {
@@ -161,13 +163,16 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
   }
 
   let canSubmit = switch (state, pendingAmount, recipient) {
-  | (Connected(_), Some(_), r) if r != "" => true
+  | (Connected(_), Some(_), r) if PaymentUri.validRecipient(r) => true
   | _ => false
   }
 
   let handleConnect = () => {
     switch providerRef.current {
-    | None => dispatch(ConnectFailed({reason: "ウォレットプロバイダが初期化されていません"}))
+    | None =>
+      dispatch(
+        ConnectFailed({reason: "ウォレットプロバイダが初期化されていません"}),
+      )
     | Some(provider) => {
         dispatch(StartConnect)
         let _ = {
@@ -228,53 +233,49 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
   // Connected/Submitting 用: 「別のウォレットで送る（QR コード）」折りたたみ
   // - 接続済みユーザーは MetaMask 経由の送金が主導線なので、QR は控えめに `<details>` に格納する
   // - `group` + `group-open:rotate-90` で ▶ の回転アニメーションを付与（list-none で marker 抑制）
-  let connectedQrFold =
-    if recipient == "" {
-      React.null
-    } else {
-      <details className="mt-4 group">
-        <summary className={Theme.foldSummary(theme)}>
-          <span
-            className="inline-block w-4 text-center transition-transform group-open:rotate-90">
-            {React.string("▶")}
-          </span>
-          {React.string("別のウォレットで送る（QR コード）")}
-        </summary>
-        <div className="mt-3">
-          <QrFallback recipient amount=pendingAmount variant=#Secondary theme />
-        </div>
-      </details>
-    }
+  let connectedQrFold = if !PaymentUri.validRecipient(recipient) {
+    React.null
+  } else {
+    <details className="mt-4 group">
+      <summary className={Theme.foldSummary(theme)}>
+        <span className="inline-block w-4 text-center transition-transform group-open:rotate-90">
+          {React.string("▶")}
+        </span>
+        {React.string("別のウォレットで送る（QR コード）")}
+      </summary>
+      <div className="mt-3">
+        <QrFallback recipient amount=pendingAmount variant=#Secondary theme />
+      </div>
+    </details>
+  }
 
   // Idle/Connecting 用: 「金額を選んで QR で送る」折りたたみ
   // - 初期は閉じた状態で、ConnectButton を主導線として目立たせる
   // - 開くと AmountSelector で金額を選び、QrFallback の QR をスキャンしてモバイル送金できる
   // - Idle と Connecting で同じ DOM 構造を保ち、open 状態がブラウザに維持される
-  let idleAmountAndQrFold =
-    if recipient == "" {
-      React.null
-    } else {
-      <details className="mt-4 group">
-        <summary className={Theme.foldSummary(theme)}>
-          <span
-            className="inline-block w-4 text-center transition-transform group-open:rotate-90">
-            {React.string("▶")}
-          </span>
-          {React.string("金額を選んで QR で送る")}
-        </summary>
-        <div className="mt-3 space-y-4">
-          <AmountSelector
-            selectedYen
-            customYen
-            onSelectPreset=handleSelectPreset
-            onChangeCustom=handleChangeCustom
-            disabled=inputsDisabled
-            theme
-          />
-          <QrFallback recipient amount=pendingAmount variant=#Secondary theme />
-        </div>
-      </details>
-    }
+  let idleAmountAndQrFold = if !PaymentUri.validRecipient(recipient) {
+    React.null
+  } else {
+    <details className="mt-4 group">
+      <summary className={Theme.foldSummary(theme)}>
+        <span className="inline-block w-4 text-center transition-transform group-open:rotate-90">
+          {React.string("▶")}
+        </span>
+        {React.string("金額を選んで QR で送る")}
+      </summary>
+      <div className="mt-3 space-y-4">
+        <AmountSelector
+          selectedYen
+          customYen
+          onSelectPreset=handleSelectPreset
+          onChangeCustom=handleChangeCustom
+          disabled=inputsDisabled
+          theme
+        />
+        <QrFallback recipient amount=pendingAmount variant=#Secondary theme />
+      </div>
+    </details>
+  }
 
   <section className={Theme.container(theme)}>
     // ヘッダ: アイコン + タイトル + バッジ（絵文字とバッジは rich のみ表示）
@@ -283,12 +284,11 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
         {Theme.showHeaderEmoji(theme)
           ? <span className="text-2xl leading-none" ariaHidden=true> {React.string("💴")} </span>
           : React.null}
-        <h3 className={Theme.heading(theme)}>
-          {React.string("JPYC で投げ銭")}
-        </h3>
+        <h3 className={Theme.heading(theme)}> {React.string("JPYC で投げ銭")} </h3>
         {Theme.showBadge(theme)
           ? <span
-              className="ml-auto text-[11px] font-medium text-rose-700 bg-rose-100 rounded-full px-2 py-0.5">
+              className="ml-auto text-[11px] font-medium text-rose-700 bg-rose-100 rounded-full px-2 py-0.5"
+            >
               {React.string("Polygon × JPYC")}
             </span>
           : React.null}
@@ -316,13 +316,12 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
             className={Theme.link(theme)}
             href="https://metamask.io/"
             target="_blank"
-            rel="noopener noreferrer">
+            rel="noopener noreferrer"
+          >
             {React.string("MetaMask をインストール")}
             <span ariaHidden=true> {React.string("↗")} </span>
           </a>
-          <p className="mt-2 text-xs text-gray-500">
-            {React.string(reason)}
-          </p>
+          <p className="mt-2 text-xs text-gray-500"> {React.string(reason)} </p>
         </div>
       </div>
     | Idle =>
@@ -339,62 +338,63 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
         {idleAmountAndQrFold}
       </div>
     | Connected({address})
-    | Submitting({address, _}) => {
-        <div>
-          <ConnectButton onClick={() => ()} address theme />
-          <div className="mt-4">
-            <AmountSelector
-              selectedYen
-              customYen
-              onSelectPreset=handleSelectPreset
-              onChangeCustom=handleChangeCustom
-              disabled=inputsDisabled
-              theme
-            />
-          </div>
-          <div className="mt-4">
-            <button
-              type_="button"
-              disabled={!canSubmit || inputsDisabled}
-              className={
-                // レイアウトは共通、塗りのみ theme + 有効/無効で切り替える
-                let base = "w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg "
-                if !canSubmit || inputsDisabled {
-                  base ++ Theme.primaryButtonDisabled(theme)
-                } else {
-                  base ++ Theme.primaryButton(theme)
-                }
-              }
-              onClick={_ => handleSubmit()}>
-              {Theme.showActionEmoji(theme)
-                ? <span ariaHidden=true> {React.string("💸")} </span>
-                : React.null}
-              {React.string(
-                switch pendingAmount {
-                | Some(a) => `${TipAmount.toDisplay(a)} ${Jpyc.symbol} を送る`
-                | None => "金額を入力"
-                },
-              )}
-            </button>
-          </div>
-          {if recipient == "" {
-            <p className="mt-2 text-sm text-red-600">
-              {React.string("受取アドレスが設定されていません（NEXT_PUBLIC_TIPJAR_RECIPIENT_ADDRESS）")}
-            </p>
-          } else {
-            React.null
-          }}
-          {switch state {
-          | Submitting(_) =>
-            <p className="mt-3 text-sm text-gray-700">
-              {React.string("ウォレットで承認してください...")}
-            </p>
-          | _ => React.null
-          }}
-          // 接続済みユーザー向け: 別ウォレット QR は `<details>` 折りたたみで提供する
-          {connectedQrFold}
+    | Submitting({address, _}) => <div>
+        <ConnectButton onClick={() => ()} address theme />
+        <div className="mt-4">
+          <AmountSelector
+            selectedYen
+            customYen
+            onSelectPreset=handleSelectPreset
+            onChangeCustom=handleChangeCustom
+            disabled=inputsDisabled
+            theme
+          />
         </div>
-      }
+        <div className="mt-4">
+          <button
+            type_="button"
+            disabled={!canSubmit || inputsDisabled}
+            className={
+              // レイアウトは共通、塗りのみ theme + 有効/無効で切り替える
+              let base = "w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg "
+              if !canSubmit || inputsDisabled {
+                base ++ Theme.primaryButtonDisabled(theme)
+              } else {
+                base ++ Theme.primaryButton(theme)
+              }
+            }
+            onClick={_ => handleSubmit()}
+          >
+            {Theme.showActionEmoji(theme)
+              ? <span ariaHidden=true> {React.string("💸")} </span>
+              : React.null}
+            {React.string(
+              switch pendingAmount {
+              | Some(a) => `${TipAmount.toDisplay(a)} ${Jpyc.symbol} を送る`
+              | None => "金額を入力"
+              },
+            )}
+          </button>
+        </div>
+        {if !PaymentUri.validRecipient(recipient) {
+          <p className="mt-2 text-sm text-red-600">
+            {React.string(
+              "有効な受取アドレスが設定されていません（NEXT_PUBLIC_TIPJAR_RECIPIENT_ADDRESS）",
+            )}
+          </p>
+        } else {
+          React.null
+        }}
+        {switch state {
+        | Submitting(_) =>
+          <p className="mt-3 text-sm text-gray-700">
+            {React.string("ウォレットで承認してください...")}
+          </p>
+        | _ => React.null
+        }}
+        // 接続済みユーザー向け: 別ウォレット QR は `<details>` 折りたたみで提供する
+        {connectedQrFold}
+      </div>
     // 結果が判明するまで QR を含めて再送金の導線を出さない。
     | Pending({hash}) => <TxStatus status={Pending({hash: hash})} />
     | Unconfirmed({hash}) =>
@@ -402,8 +402,10 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
         <TxStatus status={Unconfirmed({hash: hash})} />
         <button
           type_="button"
-          className={"mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg " ++ Theme.primaryButton(theme)}
-          onClick={_ => handleRetryReceipt()}>
+          className={"mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg " ++
+          Theme.primaryButton(theme)}
+          onClick={_ => handleRetryReceipt()}
+        >
           {React.string("送金状況を再確認")}
         </button>
       </div>
@@ -412,8 +414,10 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
         <TxStatus status={Confirmed({hash: hash})} />
         <button
           type_="button"
-          className={"mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg " ++ Theme.primaryButton(theme)}
-          onClick={_ => dispatch(Reset)}>
+          className={"mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg " ++
+          Theme.primaryButton(theme)}
+          onClick={_ => dispatch(Reset)}
+        >
           {Theme.showActionEmoji(theme)
             ? <span ariaHidden=true> {React.string("↻")} </span>
             : React.null}
@@ -429,8 +433,10 @@ let make = (~recipientAddress: option<string>=?, ~theme: Theme.t=#rich) => {
         }}
         <button
           type_="button"
-          className={"mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg " ++ Theme.primaryButton(theme)}
-          onClick={_ => dispatch(Reset)}>
+          className={"mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg " ++
+          Theme.primaryButton(theme)}
+          onClick={_ => dispatch(Reset)}
+        >
           {Theme.showActionEmoji(theme)
             ? <span ariaHidden=true> {React.string("↻")} </span>
             : React.null}
